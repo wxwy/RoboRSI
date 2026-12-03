@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 WORLD = ("environment_id", "scene_id", "episode_id")
@@ -115,3 +118,38 @@ def checked_frontier(record: dict, completed="F", consumed="L") -> tuple[int, in
     F, L = record.get(completed), record.get(consumed)
     require(count(F) and count(L) and L <= F, "reconcile_required")
     return F, L
+
+
+_REQUEST_FIELDS = {
+    "start": {"instruction", "submission_id"},
+    "status": {"run_id"}, "result": {"run_id"}, "advance": {"run_id"},
+    "pause": {"run_id", "command_id"}, "recover": {"run_id", "command_id"},
+    "stop": {"command_id"},
+}
+
+
+class PlanningRequest(BaseModel):
+    """Operator-only Bridge input. Scope, budget, and proof are resolved at the Host."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    operation: Literal["start", "status", "result", "advance", "pause", "recover", "stop"]
+    session: str = "direct"
+    instruction: str | None = None
+    submission_id: str | None = None
+    run_id: str | None = None
+    command_id: str | None = None
+    pause_id: str | None = None
+
+    @model_validator(mode="after")
+    def authorize_shape(self):
+        supplied = self.model_fields_set - {"operation", "session"}
+        fields = _REQUEST_FIELDS[self.operation]
+        valid = supplied == fields or (self.operation == "recover" and supplied == fields | {"pause_id"})
+        if not valid or not identifier(self.session):
+            raise ValueError("invalid managed planning request")
+        if "instruction" in supplied and (not self.instruction or len(self.instruction) > 4096):
+            raise ValueError("provide an explicit execution instruction")
+        if any(not identifier(getattr(self, name)) for name in supplied - {"instruction"}):
+            raise ValueError("invalid managed planning identifier")
+        return self

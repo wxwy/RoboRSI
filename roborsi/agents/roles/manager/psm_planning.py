@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import threading
 import time
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
 from roborsi.agents.sessions.psm import ProviderError, ReadAuthorizationExpired, ScopedRole
 from roborsi.agents.tools.psm_planning import (
-    WORLD, GoalRecipe, PlanningError, artifact_ref, check_budget, checked_frontier,
+    WORLD, GoalRecipe, PlanningError, PlanningRequest, artifact_ref, check_budget, checked_frontier,
     count, host_reply, identifier, require, role_value, sequence_request,
 )
 from roborsi.runtime_mode import use_run_mode
@@ -428,3 +430,33 @@ class PsmPlanning:
                 "F": F, "L": L, "reconciliation": status.get("reconciliation"),
                 "usage": {**self._usage, "action_steps": F},
             }
+
+
+def mount_psm_planning(app, session_for: Callable[[str], PsmPlanning], *, dependencies: list) -> None:
+    """Install the opt-in operator route with the Bridge's authorization and worker pools.
+
+    The Manager owns session_for and must resolve an already admitted caller.
+    The existing QA pool can wait on Provider turns. Host control uses the
+    independent Bridge control pool.
+    """
+    from fastapi import HTTPException
+    from fastapi.concurrency import run_in_threadpool
+
+    require(dependencies and callable(session_for), "forbidden")
+
+    @app.post("/planning", dependencies=dependencies)
+    async def planning(body: PlanningRequest) -> dict:
+        try:
+            controller = await run_in_threadpool(session_for, body.session)
+            require(isinstance(controller, PsmPlanning), "forbidden")
+            arguments = body.model_dump(exclude={"operation", "session"}, exclude_none=True)
+            invoke = partial(getattr(controller, body.operation), **arguments)
+            if body.operation in {"start", "recover"}:
+                reply = await asyncio.get_running_loop().run_in_executor(app.state.qa_workers, invoke)
+            else:
+                reply = await run_in_threadpool(invoke)
+            controller._current("run.stop" if body.operation in {"pause", "stop"} else "run.read")
+            return reply
+        except PlanningError as failure:
+            http_status = 403 if failure.code == "forbidden" else 409
+            raise HTTPException(status_code=http_status, detail=failure.code) from None

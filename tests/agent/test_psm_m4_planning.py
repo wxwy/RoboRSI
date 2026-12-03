@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import json
+from types import SimpleNamespace
 from threading import Event, Thread
 
 import pytest
@@ -10,7 +11,6 @@ from roborsi.agents.roles.manager.psm_planning import PsmPlanning
 from roborsi.agents.tools.psm_planning import GoalRecipe, PlanningError
 from roborsi.embodied.agent_loop.psm_backend import Caller
 from roborsi.embodied.agent_loop.psm_config import AgentModel
-from roborsi.providers.base import LLMResponse
 
 
 WORLD = {"environment_id": "environment", "scene_id": "scene", "episode_id": "episode"}
@@ -32,7 +32,7 @@ class Provider:
                 request = json.loads(messages[-1]["content"])
                 assert options["tools"] == []
                 self.calls.append((role, request))
-                return LLMResponse(json.dumps(self.choose(role, request)))
+                return SimpleNamespace(content=json.dumps(self.choose(role, request)), tool_calls=[], finish_reason="stop")
         return Turn()
 
 

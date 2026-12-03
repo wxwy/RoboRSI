@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from threading import Event, Thread
 
 import pytest
@@ -29,7 +30,6 @@ from roborsi.agents.tools.psm_planning import GoalRecipe, PlanningError
 from roborsi.channels.agent.psm_bridge import bridge_key, create_app
 from roborsi.embodied.agent_loop.psm_backend import PsmBackend
 from roborsi.embodied.agent_loop.psm_config import AgentModel, PsmConfig
-from roborsi.providers.base import LLMResponse
 
 
 _HOST = None
@@ -64,7 +64,8 @@ class CPUProvider:
                     self.entered.set()
                     assert self.release.wait(15), "fixture did not release the CPU Provider"
                 value = {"goals": ["navigate", "close"]} if role == "planner" else {"action": self.recovery}
-                return LLMResponse(json.dumps({"request_id": request["request_id"], **value}))
+                return SimpleNamespace(content=json.dumps({"request_id": request["request_id"], **value}),
+                                       tool_calls=[], finish_reason="stop")
         return Turn()
 
 

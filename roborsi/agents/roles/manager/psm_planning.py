@@ -286,8 +286,10 @@ class PsmPlanning:
         with self._lock:
             self._current("run.stop")
             scope = self._run(run_id)
-            require(self._snapshot()["run_id"] == scope["run_id"], "not_ready")
-            self._generation += 1
+            snapshot = self._snapshot()
+            require(snapshot["run_id"] == scope["run_id"], "not_ready")
+            if snapshot["state"] == "ACTIVE":
+                self._generation += 1
             return host_reply(self._host.pause_sequence(
                 self._plan_ref, command_id, caller=self._caller.restrict("run.stop"),
             ))
